@@ -1,7 +1,7 @@
 // Service worker: keeps a copy of the app so it opens offline.
 // Pages and scripts are fetched fresh when online (so edits show up right away)
 // and fall back to the saved copy when offline.
-const CACHE = 'lingo-daily-v2';
+const CACHE = 'lingo-daily-v3';
 const FILES = [
   './',
   './index.html',
@@ -16,7 +16,9 @@ const FILES = [
 ];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)));
+  // cache: 'reload' skips the browser's HTTP cache so we store the newest files.
+  event.waitUntil(caches.open(CACHE).then(cache =>
+    cache.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
@@ -32,8 +34,10 @@ self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
 
+  // 'no-cache' asks the server whether the file changed (GitHub Pages otherwise
+  // lets browsers reuse files for 10 minutes), so updates show up right away.
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then(res => {
         if (res.ok) {
           const copy = res.clone();
