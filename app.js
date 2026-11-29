@@ -158,10 +158,12 @@
   // ---------- screens ----------
   const app = document.getElementById('app');
 
+  let lastScreen = null;
   function render() {
     document.body.dataset.lang = state.lang;
-    ({ home: renderHome, intro: renderIntro, quiz: renderQuiz, done: renderDone, list: renderList })[screen]();
-    window.scrollTo(0, 0);
+    ({ home: renderHome, intro: renderIntro, quiz: renderQuiz, done: renderDone, list: renderList, xword: renderXword })[screen]();
+    if (screen !== lastScreen || screen !== 'xword') window.scrollTo(0, 0);
+    lastScreen = screen;
   }
 
   function renderHome() {
@@ -219,6 +221,13 @@
       </section>
 
       <section class="card hero">${hero}</section>
+
+      <section class="card hero">
+        <span class="label">Practice</span>
+        <h2>Crossword</h2>
+        <p class="muted">Fill in the ${esc(L.name)} words. The clues are their meanings.</p>
+        <button class="btn" data-action="xword">${xword && xword.lang === state.lang && !xword.done ? 'Continue crossword' : 'Play a crossword'}</button>
+      </section>
 
       <section class="card">
         <div class="row between">
@@ -383,6 +392,251 @@
     `;
   }
 
+  // ---------- crossword ----------
+  let xword = null;
+  const XP_PER_XWORD_WORD = 5;
+  const otherDir = d => (d === 'a' ? 'd' : 'a');
+
+  // The letters that go in the grid. Japanese: one kana per square.
+  // French: no article, no accents, single words only (PAIN for "le pain").
+  function crosswordCells(w) {
+    if (w.lang === 'ja') return [...w.say];
+    let s = w.main.replace(/^(le|la|les)\s+/i, '').replace(/^l'/i, '');
+    if (/[\s'’?!-]/.test(s)) return null;
+    s = s.replace(/œ/g, 'oe').replace(/æ/g, 'ae').normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase();
+    return /^[A-Z]{3,}$/.test(s) ? [...s] : null;
+  }
+
+  function newCrossword() {
+    // Words you've learned come first; if you know only a few, upcoming
+    // words fill in the gaps.
+    const learned = shuffle(learnedWords());
+    const pool = learned.length >= 15 ? learned : [...learned, ...unseenWords()];
+    const entries = pool
+      .map(w => ({ cells: crosswordCells(w), clue: w.meaning, word: w }))
+      .filter(e => e.cells);
+    const puzzle = window.makeCrossword(entries);
+    const learnedIds = new Set(learned.map(w => w.id));
+
+    let keys = [];
+    if (puzzle) {
+      const used = [...new Set(puzzle.words.flatMap(w => w.cells))];
+      if (state.lang === 'ja') {
+        // A kana bank: every kana in the puzzle plus a few decoys, in kana order.
+        const all = [...new Set(words('ja').flatMap(w => [...w.say]))].filter(k => !used.includes(k));
+        keys = [...used, ...shuffle(all).slice(0, 6)].sort((a, b) => a.localeCompare(b, 'ja'));
+      } else {
+        keys = 'QWERTYUIOPASDFGHJKLZXCVBNM'.split('');
+      }
+    }
+
+    xword = {
+      lang: state.lang,
+      puzzle,
+      keys,
+      fill: new Map(),     // "r,c" -> letter typed
+      wrong: new Set(),    // squares marked wrong by Check
+      revealed: new Set(), // squares filled in by Reveal
+      sel: null,
+      dir: 'a',
+      msg: '',
+      done: false,
+      xp: 0,
+      newWords: puzzle ? puzzle.words.filter(w => !learnedIds.has(w.word.id)).length : 0,
+    };
+    if (puzzle) selectWord(0);
+  }
+
+  function selectWord(i) {
+    const w = xword.puzzle.words[i];
+    xword.dir = w.dir;
+    xword.sel = w.keys.find(k => !xword.fill.get(k)) || w.keys[0];
+  }
+
+  function currentWord() {
+    const cell = xword.puzzle.cells.get(xword.sel);
+    const i = cell[xword.dir] ?? cell[otherDir(xword.dir)];
+    return xword.puzzle.words[i];
+  }
+
+  const wordFilled = w => w.keys.every(k => xword.fill.get(k));
+  const wordCorrect = w => w.keys.every((k, i) => xword.fill.get(k) === w.cells[i]);
+
+  function clickCell(k) {
+    const cell = xword.puzzle.cells.get(k);
+    if (xword.sel === k && cell.a !== undefined && cell.d !== undefined) xword.dir = otherDir(xword.dir);
+    else if (cell[xword.dir] === undefined) xword.dir = otherDir(xword.dir);
+    xword.sel = k;
+    render();
+  }
+
+  function setCell(k, ch) {
+    if (xword.revealed.has(k)) return;
+    if (ch) xword.fill.set(k, ch); else xword.fill.delete(k);
+    xword.wrong.delete(k);
+  }
+
+  function typeKey(ch) {
+    if (xword.done || !xword.sel) return;
+    const w = currentWord();
+    setCell(xword.sel, ch);
+    xword.msg = '';
+    const i = w.keys.indexOf(xword.sel);
+    if (i < w.keys.length - 1) xword.sel = w.keys[i + 1];
+    else if (wordFilled(w)) jumpToNextWord(w);
+    afterChange();
+  }
+
+  function backspace() {
+    if (xword.done || !xword.sel) return;
+    const w = currentWord();
+    const k = xword.sel;
+    if (xword.fill.get(k) && !xword.revealed.has(k)) setCell(k, null);
+    else {
+      const i = w.keys.indexOf(k);
+      if (i > 0) { xword.sel = w.keys[i - 1]; setCell(xword.sel, null); }
+    }
+    xword.msg = '';
+    render();
+  }
+
+  function moveSel(dr, dc) {
+    if (xword.done || !xword.sel) return;
+    xword.dir = dc ? 'a' : 'd';
+    let [r, c] = xword.sel.split(',').map(Number);
+    for (let step = 0; step < 12; step++) {
+      r += dr; c += dc;
+      if (xword.puzzle.cells.has(r + ',' + c)) { xword.sel = r + ',' + c; break; }
+    }
+    if (xword.puzzle.cells.get(xword.sel)[xword.dir] === undefined) xword.dir = otherDir(xword.dir);
+    render();
+  }
+
+  function jumpToNextWord(from) {
+    const list = xword.puzzle.words;
+    const start = list.indexOf(from);
+    for (let n = 1; n <= list.length; n++) {
+      const i = (start + n) % list.length;
+      if (!wordFilled(list[i])) return selectWord(i);
+    }
+  }
+
+  function afterChange() {
+    const p = xword.puzzle;
+    if (p.words.every(wordCorrect)) {
+      xword.done = true;
+      const clean = p.words.filter(w => !w.keys.some(k => xword.revealed.has(k))).length;
+      xword.xp = clean * XP_PER_XWORD_WORD;
+      state.xp += xword.xp;
+      save();
+    } else if (p.words.every(wordFilled)) {
+      xword.msg = 'Every square is filled, but some letters are wrong. Tap Check to see which.';
+    }
+    render();
+  }
+
+  function checkCrossword() {
+    let wrong = 0;
+    for (const [k, cell] of xword.puzzle.cells) {
+      const v = xword.fill.get(k);
+      if (v && v !== cell.ch) { xword.wrong.add(k); wrong++; }
+    }
+    xword.msg = wrong ? `${plural(wrong, 'square')} marked in red.` : 'Everything so far is right!';
+    render();
+  }
+
+  function revealWord() {
+    if (xword.done || !xword.sel) return;
+    const w = currentWord();
+    w.keys.forEach((k, i) => {
+      xword.fill.set(k, w.cells[i]);
+      xword.wrong.delete(k);
+      xword.revealed.add(k);
+    });
+    speak(w.word);
+    xword.msg = '';
+    jumpToNextWord(w);
+    afterChange();
+  }
+
+  function renderXword() {
+    if (!xword || xword.lang !== state.lang) newCrossword();
+    const p = xword.puzzle;
+    const top = `
+      <div class="lesson-top">
+        <button class="icon-btn" data-action="home" aria-label="Back">←</button>
+        <h1 style="flex:1">Crossword</h1>
+        <button class="btn small" data-action="xnew">New puzzle</button>
+      </div>`;
+
+    if (!p) {
+      app.innerHTML = `${top}<section class="card"><p>Couldn't build a puzzle from these words. Try again, or learn a few more words first.</p></section>`;
+      return;
+    }
+
+    const cur = xword.done ? null : currentWord();
+    const curKeys = new Set(cur ? cur.keys : []);
+
+    let grid = '';
+    for (let r = 0; r < p.rows; r++) {
+      for (let c = 0; c < p.cols; c++) {
+        const k = r + ',' + c;
+        const cell = p.cells.get(k);
+        if (!cell) { grid += '<div class="xcell empty"></div>'; continue; }
+        let cls = 'xcell';
+        if (curKeys.has(k)) cls += ' inword';
+        if (k === xword.sel && !xword.done) cls += ' sel';
+        if (xword.wrong.has(k)) cls += ' wrong';
+        if (xword.revealed.has(k)) cls += ' revealed';
+        if (xword.done) cls += ' solved';
+        grid += `<button class="${cls}" data-action="xcell" data-k="${k}" aria-label="Square ${k}">${cell.num ? `<span class="n">${cell.num}</span>` : ''}${esc(xword.fill.get(k) || '')}</button>`;
+      }
+    }
+
+    const clueList = dir => p.words
+      .map((w, i) => ({ w, i }))
+      .filter(({ w }) => w.dir === dir)
+      .map(({ w, i }) => {
+        const active = cur === w ? ' active' : '';
+        const filled = !xword.done && wordFilled(w) ? ' filled' : '';
+        const answer = xword.done
+          ? `<span class="xanswer">${speakBtn(w.word, 'speak tiny')}${esc(w.word.main)}${w.word.lang === 'ja' && w.word.main !== w.word.say ? ` <span class="muted">${esc(w.word.say)}</span>` : ''}</span>`
+          : '';
+        return `<li class="xclue${active}${filled}" data-action="xclue" data-i="${i}">
+                  <b>${w.num}</b><span>${esc(w.clue)} <span class="muted">(${w.cells.length})</span>${answer}</span></li>`;
+      }).join('');
+
+    const dock = xword.done
+      ? `<section class="feedback good">
+           <h3>Solved! +${xword.xp} XP</h3>
+           <div>${plural(p.words.length, 'word')}${xword.revealed.size ? ' (revealed words earn no XP)' : ''}.</div>
+           <button class="btn" data-action="xnew">New puzzle</button>
+         </section>`
+      : `<div class="xdock">
+           <div class="xcluebar"><b>${cur.num} ${cur.dir === 'a' ? 'Across' : 'Down'}</b> ${esc(cur.clue)} <span class="muted">(${cur.cells.length})</span></div>
+           ${xword.msg ? `<div class="xmsg">${esc(xword.msg)}</div>` : ''}
+           <div class="xkeys ${state.lang}">
+             ${xword.keys.map(ch => `<button class="xkey" data-action="xkey" data-ch="${esc(ch)}">${esc(ch)}</button>`).join('')}
+             <button class="xkey wide" data-action="xback" aria-label="Delete">⌫</button>
+           </div>
+           <div class="row">
+             <button class="btn small" data-action="xcheck">Check</button>
+             <button class="btn small" data-action="xreveal">Reveal word</button>
+           </div>
+         </div>`;
+
+    app.innerHTML = `
+      ${top}
+      ${xword.newWords ? `<p class="muted" style="font-size:13px">Includes ${plural(xword.newWords, 'word')} you haven't learned yet.</p>` : ''}
+      <div class="xgrid" style="--cols:${p.cols}">${grid}</div>
+      ${dock}
+      <section class="card xclues">
+        <div><span class="label">Across</span><ol>${clueList('a')}</ol></div>
+        <div><span class="label">Down</span><ol>${clueList('d')}</ol></div>
+      </section>
+    `;
+  }
+
   // ---------- actions ----------
   function answer(i) {
     const q = lesson.queue[0];
@@ -420,6 +674,18 @@
     answer: el => answer(Number(el.dataset.i)),
     say: el => speak(findWord(el.dataset.id)),
     list: () => { screen = 'list'; render(); },
+    xword: () => {
+      if (!xword || xword.lang !== state.lang || xword.done) newCrossword();
+      screen = 'xword';
+      render();
+    },
+    xnew: () => { newCrossword(); render(); },
+    xcell: el => clickCell(el.dataset.k),
+    xkey: el => typeKey(el.dataset.ch),
+    xback: () => backspace(),
+    xcheck: () => checkCrossword(),
+    xreveal: () => revealWord(),
+    xclue: el => { if (!xword.done) { selectWord(Number(el.dataset.i)); render(); } },
     home: () => { screen = 'home'; lesson = null; render(); },
     quit: () => {
       if (confirm('Quit this lesson? Your progress in it won\'t be saved.')) actions.home();
@@ -453,6 +719,11 @@
       const q = lesson.queue[0];
       if (!q.answered && /^[1-4]$/.test(e.key)) { e.preventDefault(); answer(Number(e.key) - 1); }
       else if (q.answered && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); next(); }
+    } else if (screen === 'xword' && xword && xword.puzzle && !xword.done) {
+      const arrows = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] };
+      if (e.key === 'Backspace') { e.preventDefault(); backspace(); }
+      else if (arrows[e.key]) { e.preventDefault(); moveSel(...arrows[e.key]); }
+      else if (xword.lang === 'fr' && /^[a-z]$/i.test(e.key)) { e.preventDefault(); typeKey(e.key.toUpperCase()); }
     } else if (screen === 'intro' && e.key === 'Enter') {
       e.preventDefault();
       next();

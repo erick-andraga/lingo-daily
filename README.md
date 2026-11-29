@@ -22,7 +22,7 @@ Phones can only install it from an **https://** address. `localhost` works only 
 
 Progress is stored on each device separately, so your phone and computer each keep their own streak.
 
-If you change the files, bump `CACHE` in `sw.js` (for example to `lingo-daily-v2`) so installed copies clean out old files.
+Installed copies check for new files every time they open online, so pushed changes show up right away. If you add a new file, add it to `FILES` in `sw.js` and bump `CACHE` (for example `lingo-daily-v5`) so it's available offline.
 
 ## How it works
 
@@ -32,6 +32,15 @@ If you change the files, bump `CACHE` in `sw.js` (for example to `lingo-daily-v2
 - Streak, XP and progress are saved in your browser's `localStorage`, separately for each language.
 - Pronunciation uses your browser's built-in text-to-speech. If you don't hear Japanese or French, install that language's voice in your OS speech settings.
 - Keyboard: `1`–`4` to answer, `Enter` to continue.
+
+## Crossword
+
+The home screen has a crossword built from your words, with each word's English meaning as its clue. A new grid is generated every time (`crossword.js`).
+
+- It uses words you've learned. If you know fewer than 15, it fills in with the words coming up next.
+- **Japanese:** one kana per square. An on-screen kana bank holds every kana in the puzzle plus a few decoys, so you don't need a Japanese keyboard.
+- **French:** no articles, accents or spaces, like printed French crosswords (*le pain* → `PAIN`, *l'école* → `ECOLE`). Multi-word phrases are skipped. You can type on your own keyboard too, and use the arrow keys to move.
+- **Check** marks wrong squares in red. **Reveal word** fills in the current word. Each word you solve without revealing earns 5 XP.
 
 ## Adding words
 
