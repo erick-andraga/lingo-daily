@@ -214,6 +214,8 @@ h2 { font-size: 20px; }
 .xcell.sel { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
 .xcell.wrong { color: var(--bad); background: var(--bad-soft); }
 .xcell.revealed { color: var(--accent); }
+.xcell.good { color: var(--good); }
+.xclue.solvedclue > span { color: var(--good); }
 .xcell.solved { color: var(--good); border-color: var(--good); background: var(--good-soft); }
 
 .xdock {
@@ -242,6 +244,12 @@ h2 { font-size: 20px; }
 .xclue.active { background: var(--accent-soft); }
 .xclue.filled > span { opacity: .55; }
 .xanswer { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-weight: 600; flex-wrap: wrap; }
+.speak.huge { width: 88px; height: 88px; }
+.speak.huge svg { width: 40px; height: 40px; }
+.big.long { font-size: 26px; line-height: 1.35; }
+.phrase-row { align-items: flex-start; }
+.phrase-row .w small { margin-top: 2px; }
+.m-inline { font-size: 14px; margin-top: 4px; }
 .speak.tiny { width: 26px; height: 26px; }
 .speak.tiny svg { width: 13px; height: 13px; }
 @media (max-width: 380px) { .xclues { grid-template-columns: 1fr; } }

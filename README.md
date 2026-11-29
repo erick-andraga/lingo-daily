@@ -33,6 +33,14 @@ Installed copies check for new files every time they open online, so pushed chan
 - Pronunciation uses your browser's built-in text-to-speech. If you don't hear Japanese or French, install that language's voice in your OS speech settings.
 - Keyboard: `1`–`4` to answer, `Enter` to continue.
 
+## Phrases & questions
+
+A second section with 60 everyday phrases per language (`phrases.js`), grouped by situation: meeting people, common questions, getting around, eating out, shopping, when you get stuck, small talk and emergencies.
+
+- It has its own daily lesson: 3 new phrases a day plus reviews, using the same spaced repetition as words.
+- Besides "what does this mean?" and "how do you say…?", phrases get a **listening** question: you hear the phrase without seeing it, then pick the meaning.
+- **Browse the phrasebook** lists every phrase with audio, whether you've learned it yet or not.
+
 ## Crossword
 
 The home screen has a crossword built from your words, with each word's English meaning as its clue. A new grid is generated every time (`crossword.js`).
@@ -40,6 +48,7 @@ The home screen has a crossword built from your words, with each word's English 
 - It uses words you've learned. If you know fewer than 15, it fills in with the words coming up next.
 - **Japanese:** one kana per square. An on-screen kana bank holds every kana in the puzzle plus a few decoys, so you don't need a Japanese keyboard.
 - **French:** no articles, accents or spaces, like printed French crosswords (*le pain* → `PAIN`, *l'école* → `ECOLE`). Multi-word phrases are skipped. You can type on your own keyboard too, and use the arrow keys to move.
+- When you fill in a word correctly, it turns green and is read aloud. Tap it (or the speaker by its clue) to hear it again.
 - **Check** marks wrong squares in red. **Reveal word** fills in the current word. Each word you solve without revealing earns 5 XP.
 
 ## Adding words

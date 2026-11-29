@@ -30,7 +30,7 @@
     try { saved = JSON.parse(localStorage.getItem(STORE_KEY)); } catch { /* ignore */ }
     const s = Object.assign({ lang: 'ja', perDay: 5, streak: 0, lastDay: null, xp: 0, progress: {} }, saved || {});
     for (const l of Object.keys(LANGS)) {
-      s.progress[l] = Object.assign({ cards: {}, lastLesson: null }, s.progress[l]);
+      s.progress[l] = Object.assign({ cards: {}, lastLesson: null, lastPhraseLesson: null }, s.progress[l]);
     }
     if (!LANGS[s.lang]) s.lang = 'ja';
     return s;
@@ -38,14 +38,23 @@
   const state = loadState();
   const save = () => localStorage.setItem(STORE_KEY, JSON.stringify(state));
 
+  // Two decks per language: single words, and phrases/questions.
+  // Both share the same progress map (their ids never overlap).
   const words = (l = state.lang) => window.WORDS[l];
+  const phrases = (l = state.lang) => window.PHRASES[l];
+  const deckItems = (deck = 'words', l = state.lang) => (deck === 'phrases' ? phrases(l) : words(l));
   const cards = (l = state.lang) => state.progress[l].cards;
-  const findWord = id => words(id.slice(0, 2)).find(w => w.id === id);
-  const learnedWords = (l = state.lang) => words(l).filter(w => cards(l)[w.id]);
-  const unseenWords = (l = state.lang) => words(l).filter(w => !cards(l)[w.id]);
-  function dueWords(l = state.lang) {
+  const findWord = id => {
+    const l = id.slice(0, 2);
+    return words(l).find(w => w.id === id) || phrases(l).find(w => w.id === id);
+  };
+  const learnedWords = (deck = 'words', l = state.lang) => deckItems(deck, l).filter(w => cards(l)[w.id]);
+  const unseenWords = (deck = 'words', l = state.lang) => deckItems(deck, l).filter(w => !cards(l)[w.id]);
+  const PHRASES_PER_LESSON = 3;
+  const lastLessonKey = deck => (deck === 'phrases' ? 'lastPhraseLesson' : 'lastLesson');
+  function dueWords(deck = 'words', l = state.lang) {
     const today = dayKey(), c = cards(l);
-    return words(l)
+    return deckItems(deck, l)
       .filter(w => c[w.id] && c[w.id].due <= today)
       .sort((a, b) => (c[a.id].due < c[b.id].due ? -1 : 1));
   }
@@ -75,7 +84,8 @@
     voices = speechSynthesis.getVoices();
     speechSynthesis.onvoiceschanged = () => { voices = speechSynthesis.getVoices(); };
   }
-  function speak(word) {
+  // queue = true plays after whatever is already playing instead of cutting it off.
+  function speak(word, queue = false) {
     if (!hasSpeech || !word) return;
     const code = LANGS[word.lang].voice;
     const u = new SpeechSynthesisUtterance(word.say);
@@ -84,7 +94,7 @@
     const v = voices.find(v => v.lang.replace('_', '-').toLowerCase() === code.toLowerCase())
            || voices.find(v => v.lang.toLowerCase().startsWith(word.lang));
     if (v) u.voice = v;
-    speechSynthesis.cancel();
+    if (!queue) speechSynthesis.cancel();
     speechSynthesis.speak(u);
   }
 
@@ -92,22 +102,31 @@
   let screen = 'home';
   let lesson = null;
 
-  function buildLesson(mode) {
-    const fresh = mode === 'practice' ? [] : unseenWords().slice(0, state.perDay);
+  function buildLesson(mode, deck = 'words') {
+    const perLesson = deck === 'phrases' ? PHRASES_PER_LESSON : state.perDay;
+    const fresh = mode === 'practice' ? [] : unseenWords(deck).slice(0, perLesson);
     const reviews = mode === 'practice'
-      ? shuffle(learnedWords()).slice(0, PRACTICE_SIZE)
-      : dueWords().slice(0, MAX_REVIEWS);
+      ? shuffle(learnedWords(deck)).slice(0, PRACTICE_SIZE)
+      : dueWords(deck).slice(0, MAX_REVIEWS);
 
-    // Round 1: meaning of each new word + one question per review word.
-    // Round 2: new words again, the other way round (English -> target).
+    // Phrases also get a listening question: hear it, pick the meaning.
+    const reviewDirs = deck === 'phrases' && hasSpeech ? ['to-en', 'from-en', 'listen'] : ['to-en', 'from-en'];
+    const pickDir = () => reviewDirs[Math.floor(Math.random() * reviewDirs.length)];
+
+    // Round 1: meaning of each new item + one question per review item.
+    // Round 2: new items again, the other way round (English -> target),
+    //          plus (phrases) a listening question.
     const round1 = [
       ...fresh.map(w => ({ w, dir: 'to-en' })),
-      ...reviews.map(w => ({ w, dir: Math.random() < 0.5 ? 'to-en' : 'from-en' })),
+      ...reviews.map(w => ({ w, dir: pickDir() })),
     ];
-    const round2 = fresh.map(w => ({ w, dir: 'from-en' }));
+    const round2 = fresh.flatMap(w => [
+      { w, dir: 'from-en' },
+      ...(deck === 'phrases' && hasSpeech ? [{ w, dir: 'listen' }] : []),
+    ]);
 
     return {
-      mode, fresh, reviews,
+      mode, deck, fresh, reviews,
       queue: [...shuffle(round1), ...shuffle(round2)],
       introIndex: 0,
       done: 0,
@@ -118,15 +137,15 @@
   }
 
   function makeOptions(q) {
-    const pool = words(q.w.lang).filter(x => x.id !== q.w.id && x.meaning !== q.w.meaning);
+    const pool = deckItems(q.w.deck, q.w.lang).filter(x => x.id !== q.w.id && x.meaning !== q.w.meaning);
     const sameCat = shuffle(pool.filter(x => x.cat === q.w.cat));
     const others = shuffle(pool.filter(x => x.cat !== q.w.cat));
     const picks = [...sameCat, ...others].slice(0, 3);
     return shuffle([q.w, ...picks]);
   }
 
-  function startLesson(mode) {
-    lesson = buildLesson(mode);
+  function startLesson(mode, deck = 'words') {
+    lesson = buildLesson(mode, deck);
     if (!lesson.queue.length) return;
     screen = lesson.fresh.length ? 'intro' : 'quiz';
     render();
@@ -142,7 +161,7 @@
         card.due = addDays(today, INTERVALS[card.box]);
         c[w.id] = card;
       }
-      state.progress[state.lang].lastLesson = today;
+      state.progress[state.lang][lastLessonKey(lesson.deck)] = today;
     }
     lesson.xp = lesson.correct * XP_PER_CORRECT;
     state.xp += lesson.xp;
@@ -161,7 +180,7 @@
   let lastScreen = null;
   function render() {
     document.body.dataset.lang = state.lang;
-    ({ home: renderHome, intro: renderIntro, quiz: renderQuiz, done: renderDone, list: renderList, xword: renderXword })[screen]();
+    ({ home: renderHome, intro: renderIntro, quiz: renderQuiz, done: renderDone, list: renderList, xword: renderXword, phrases: renderPhrases })[screen]();
     if (screen !== lastScreen || screen !== 'xword') window.scrollTo(0, 0);
     lastScreen = screen;
   }
@@ -222,6 +241,8 @@
 
       <section class="card hero">${hero}</section>
 
+      <section class="card hero">${phraseCard()}</section>
+
       <section class="card hero">
         <span class="label">Practice</span>
         <h2>Crossword</h2>
@@ -254,6 +275,67 @@
     `;
   }
 
+  function phraseCard() {
+    const total = phrases().length;
+    const learned = learnedWords('phrases').length;
+    const due = dueWords('phrases').length;
+    const fresh = Math.min(PHRASES_PER_LESSON, unseenWords('phrases').length);
+    const doneToday = state.progress[state.lang].lastPhraseLesson === dayKey();
+    let title, button;
+    if (!doneToday && (fresh || due)) {
+      const parts = [];
+      if (fresh) parts.push(plural(fresh, 'new phrase'));
+      if (due) parts.push(plural(Math.min(due, MAX_REVIEWS), 'review'));
+      title = parts.join(' · ');
+      button = `<button class="btn primary" data-action="pstart">Start phrases</button>`;
+    } else if (due) {
+      title = `${plural(due, 'phrase')} to review`;
+      button = `<button class="btn primary" data-action="pstart">Review phrases</button>`;
+    } else if (fresh) {
+      title = 'Phrases done for today ✓';
+      button = `<button class="btn" data-action="pstart">Learn ${plural(fresh, 'more phrase')}</button>`;
+    } else {
+      title = 'You know every phrase 🎉';
+      button = `<button class="btn" data-action="ppractice">Practice phrases</button>`;
+    }
+    return `
+      <span class="label">Phrases &amp; questions · ${learned} / ${total}</span>
+      <h2>${title}</h2>
+      <p class="muted">Everyday sentences, like asking where the station is. Includes listening practice.</p>
+      ${button}
+      <button class="btn link" data-action="plist">Browse the phrasebook</button>`;
+  }
+
+  function renderPhrases() {
+    const c = cards();
+    const byCat = {};
+    for (const p of phrases()) (byCat[p.cat] ||= []).push(p);
+    app.innerHTML = `
+      <div class="lesson-top">
+        <button class="icon-btn" data-action="home" aria-label="Back">←</button>
+        <h1>${esc(LANGS[state.lang].name)} phrasebook</h1>
+      </div>
+      <p class="muted" style="font-size:14px">Tap the speaker to hear any phrase. Dots show the ones you've learned.</p>
+      <section class="card">
+        ${Object.entries(byCat).map(([cat, list]) => `
+          <div class="cat-title">${esc(cat)}</div>
+          <div class="word-list">
+            ${list.map(p => `
+              <div class="word-row phrase-row">
+                ${speakBtn(p)}
+                <div class="w">
+                  <b>${esc(p.main)}</b>
+                  ${p.sub ? `<small>${esc(p.sub)}</small>` : ''}
+                  ${p.note ? `<small>${esc(p.note)}</small>` : ''}
+                  <div class="m-inline">${esc(p.meaning)}</div>
+                </div>
+                ${c[p.id] ? `<div class="dots" title="Strength">${Array.from({ length: MAX_BOX }, (_, i) => `<i class="${i < c[p.id].box ? 'on' : ''}"></i>`).join('')}</div>` : ''}
+              </div>`).join('')}
+          </div>`).join('')}
+      </section>
+    `;
+  }
+
   function lessonTop() {
     const total = lesson.done + lesson.queue.length;
     const pct = screen === 'intro' ? 0 : (lesson.done / total) * 100;
@@ -264,18 +346,21 @@
       </div>`;
   }
 
+  const bigClass = w => (w.main.length > 8 ? 'big long' : 'big');
+
   function renderIntro() {
     const w = lesson.fresh[lesson.introIndex];
     const last = lesson.introIndex === lesson.fresh.length - 1;
     app.innerHTML = `
       ${lessonTop()}
-      <span class="label">New word ${lesson.introIndex + 1} of ${lesson.fresh.length}</span>
+      <span class="label">New ${lesson.deck === 'phrases' ? 'phrase' : 'word'} ${lesson.introIndex + 1} of ${lesson.fresh.length}</span>
       <section class="card word-card">
         <span class="chip">${esc(w.cat)}</span>
-        <div class="big">${esc(w.main)}</div>
+        <div class="${bigClass(w)}">${esc(w.main)}</div>
         ${w.sub ? `<div class="sub">${esc(w.sub)}</div>` : ''}
         ${speakBtn(w)}
         <div class="meaning">${esc(w.meaning)}</div>
+        ${w.note ? `<div class="sub" style="font-size:14px">${esc(w.note)}</div>` : ''}
       </section>
       <div class="spacer"></div>
       <button class="btn primary" data-action="next">${last ? "Got it — let's practice" : 'Next word'}</button>
@@ -287,16 +372,29 @@
     const q = lesson.queue[0];
     if (!q.options) q.options = makeOptions(q);
     const toEn = q.dir === 'to-en';
+    const listen = q.dir === 'listen';
+    const showMeanings = toEn || listen; // answer options are English meanings
 
-    const prompt = toEn
-      ? `<span class="label">What does this mean?</span>
+    let prompt;
+    if (toEn) {
+      prompt = `<span class="label">What does this mean?</span>
          <section class="card word-card">
-           <div class="big">${esc(q.w.main)}</div>
+           <div class="${bigClass(q.w)}">${esc(q.w.main)}</div>
            ${q.w.sub ? `<div class="sub">${esc(q.w.sub)}</div>` : ''}
            ${speakBtn(q.w)}
-         </section>`
-      : `<span class="label">How do you say this in ${esc(LANGS[q.w.lang].name)}?</span>
+         </section>`;
+    } else if (listen) {
+      prompt = `<span class="label">Listen. What does it mean?</span>
+         <section class="card word-card">
+           ${speakBtn(q.w, 'speak huge')}
+           ${q.answered
+             ? `<div class="${bigClass(q.w)}">${esc(q.w.main)}</div>${q.w.sub ? `<div class="sub">${esc(q.w.sub)}</div>` : ''}`
+             : '<div class="sub">Tap to hear it again</div>'}
+         </section>`;
+    } else {
+      prompt = `<span class="label">How do you say this in ${esc(LANGS[q.w.lang].name)}?</span>
          <section class="card word-card"><div class="big en">“${esc(q.w.meaning)}”</div></section>`;
+    }
 
     const options = q.options.map((o, i) => {
       let cls = 'option';
@@ -304,7 +402,7 @@
         if (o.id === q.w.id) cls += ' correct';
         else if (i === q.chosen) cls += ' wrong';
       }
-      const text = toEn
+      const text = showMeanings
         ? esc(o.meaning)
         : `${esc(o.main)}${o.lang === 'ja' && o.sub ? `<span class="opt-sub">${esc(o.sub)}</span>` : ''}`;
       return `<button class="${cls}" data-action="answer" data-i="${i}" ${q.answered ? 'disabled' : ''}>
@@ -329,7 +427,7 @@
       <div class="spacer"></div>
       ${feedback}
     `;
-    if (toEn && !q.answered) speak(q.w);
+    if (showMeanings && !q.answered) speak(q.w);
     if (q.answered) app.querySelector('[data-action="continue"]').focus();
   }
 
@@ -437,6 +535,7 @@
       fill: new Map(),     // "r,c" -> letter typed
       wrong: new Set(),    // squares marked wrong by Check
       revealed: new Set(), // squares filled in by Reveal
+      solved: new Set(),   // indexes of words filled in correctly (locked, playable)
       sel: null,
       dir: 'a',
       msg: '',
@@ -467,11 +566,16 @@
     if (xword.sel === k && cell.a !== undefined && cell.d !== undefined) xword.dir = otherDir(xword.dir);
     else if (cell[xword.dir] === undefined) xword.dir = otherDir(xword.dir);
     xword.sel = k;
+    const w = currentWord();
+    if (xword.solved.has(xword.puzzle.words.indexOf(w))) speak(w.word); // replay a solved word
     render();
   }
 
+  const isLocked = k =>
+    xword.revealed.has(k) || xword.puzzle.words.some((w, i) => xword.solved.has(i) && w.keys.includes(k));
+
   function setCell(k, ch) {
-    if (xword.revealed.has(k)) return;
+    if (isLocked(k)) return;
     if (ch) xword.fill.set(k, ch); else xword.fill.delete(k);
     xword.wrong.delete(k);
   }
@@ -491,7 +595,7 @@
     if (xword.done || !xword.sel) return;
     const w = currentWord();
     const k = xword.sel;
-    if (xword.fill.get(k) && !xword.revealed.has(k)) setCell(k, null);
+    if (xword.fill.get(k) && !isLocked(k)) setCell(k, null);
     else {
       const i = w.keys.indexOf(k);
       if (i > 0) { xword.sel = w.keys[i - 1]; setCell(xword.sel, null); }
@@ -523,6 +627,17 @@
 
   function afterChange() {
     const p = xword.puzzle;
+    // Play each word the moment it's filled in correctly.
+    // One letter can finish two crossing words; read them one after the other.
+    let first = true;
+    p.words.forEach((w, i) => {
+      if (!xword.solved.has(i) && wordCorrect(w)) {
+        xword.solved.add(i);
+        speak(w.word, !first);
+        first = false;
+      }
+    });
+
     if (p.words.every(wordCorrect)) {
       xword.done = true;
       const clean = p.words.filter(w => !w.keys.some(k => xword.revealed.has(k))).length;
@@ -553,7 +668,6 @@
       xword.wrong.delete(k);
       xword.revealed.add(k);
     });
-    speak(w.word);
     xword.msg = '';
     jumpToNextWord(w);
     afterChange();
@@ -576,6 +690,8 @@
 
     const cur = xword.done ? null : currentWord();
     const curKeys = new Set(cur ? cur.keys : []);
+    const curSolved = cur && xword.solved.has(p.words.indexOf(cur));
+    const solvedKeys = new Set(p.words.filter((w, i) => xword.solved.has(i)).flatMap(w => w.keys));
 
     let grid = '';
     for (let r = 0; r < p.rows; r++) {
@@ -588,6 +704,7 @@
         if (k === xword.sel && !xword.done) cls += ' sel';
         if (xword.wrong.has(k)) cls += ' wrong';
         if (xword.revealed.has(k)) cls += ' revealed';
+        else if (solvedKeys.has(k)) cls += ' good';
         if (xword.done) cls += ' solved';
         grid += `<button class="${cls}" data-action="xcell" data-k="${k}" aria-label="Square ${k}">${cell.num ? `<span class="n">${cell.num}</span>` : ''}${esc(xword.fill.get(k) || '')}</button>`;
       }
@@ -598,8 +715,9 @@
       .filter(({ w }) => w.dir === dir)
       .map(({ w, i }) => {
         const active = cur === w ? ' active' : '';
-        const filled = !xword.done && wordFilled(w) ? ' filled' : '';
-        const answer = xword.done
+        const isSolved = xword.done || xword.solved.has(i);
+        const filled = isSolved ? ' solvedclue' : wordFilled(w) ? ' filled' : '';
+        const answer = isSolved
           ? `<span class="xanswer">${speakBtn(w.word, 'speak tiny')}${esc(w.word.main)}${w.word.lang === 'ja' && w.word.main !== w.word.say ? ` <span class="muted">${esc(w.word.say)}</span>` : ''}</span>`
           : '';
         return `<li class="xclue${active}${filled}" data-action="xclue" data-i="${i}">
@@ -613,7 +731,10 @@
            <button class="btn" data-action="xnew">New puzzle</button>
          </section>`
       : `<div class="xdock">
-           <div class="xcluebar"><b>${cur.num} ${cur.dir === 'a' ? 'Across' : 'Down'}</b> ${esc(cur.clue)} <span class="muted">(${cur.cells.length})</span></div>
+           <div class="xcluebar">
+             <div><b>${cur.num} ${cur.dir === 'a' ? 'Across' : 'Down'}</b> ${esc(cur.clue)} <span class="muted">(${cur.cells.length})</span></div>
+             ${curSolved ? `<div class="xanswer">${speakBtn(cur.word, 'speak tiny')}${esc(cur.word.main)}${cur.word.lang === 'ja' && cur.word.main !== cur.word.say ? ` <span class="muted">${esc(cur.word.say)}</span>` : ''}</div>` : ''}
+           </div>
            ${xword.msg ? `<div class="xmsg">${esc(xword.msg)}</div>` : ''}
            <div class="xkeys ${state.lang}">
              ${xword.keys.map(ch => `<button class="xkey" data-action="xkey" data-ch="${esc(ch)}">${esc(ch)}</button>`).join('')}
@@ -674,6 +795,9 @@
     answer: el => answer(Number(el.dataset.i)),
     say: el => speak(findWord(el.dataset.id)),
     list: () => { screen = 'list'; render(); },
+    pstart: () => startLesson('lesson', 'phrases'),
+    ppractice: () => startLesson('practice', 'phrases'),
+    plist: () => { screen = 'phrases'; render(); },
     xword: () => {
       if (!xword || xword.lang !== state.lang || xword.done) newCrossword();
       screen = 'xword';
