@@ -363,7 +363,7 @@
         ${w.note ? `<div class="sub" style="font-size:14px">${esc(w.note)}</div>` : ''}
       </section>
       <div class="spacer"></div>
-      <button class="btn primary" data-action="next">${last ? "Got it — let's practice" : 'Next word'}</button>
+      <button class="btn primary" data-action="next">${last ? "Got it — let's practice" : (lesson.deck === 'phrases' ? 'Next phrase' : 'Next word')}</button>
     `;
     speak(w);
   }
