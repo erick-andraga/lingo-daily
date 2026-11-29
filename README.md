@@ -35,4 +35,6 @@ If you change the files, bump `CACHE` in `sw.js` (for example to `lingo-daily-v2
 
 ## Adding words
 
-Edit `words.js`. Add rows to any category, or add a new category. New words are taught in the order they appear.
+There are about 295 beginner words per language, in 14 groups: greetings, numbers, food, people, body, places, everyday things, animals & nature, time, days of the week, verbs, adjectives, colors, and question words. At 5 new words a day, that's about two months per language.
+
+To add more, edit `words.js`. Add rows to any group, or add a new group. Lessons rotate through the groups 5 words at a time (5 greetings, then 5 numbers, then 5 food words, …). Within a group, words are taught in the order listed. Keep each English meaning unique within a language, so quiz answers aren't ambiguous.

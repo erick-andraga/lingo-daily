@@ -1,7 +1,7 @@
 // Service worker: keeps a copy of the app so it opens offline.
 // Pages and scripts are fetched fresh when online (so edits show up right away)
 // and fall back to the saved copy when offline.
-const CACHE = 'lingo-daily-v1';
+const CACHE = 'lingo-daily-v2';
 const FILES = [
   './',
   './index.html',
